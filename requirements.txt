@@ -1,0 +1,41 @@
+# Core LLM & Framework
+langchain>=0.3.0
+langchain-google-genai>=2.0.0
+langchain-ollama>=0.2.0
+langchain-community>=0.3.0
+langchain-chroma>=0.1.4
+langgraph>=0.2.0
+
+# Experimental (CSV agent)
+langchain-experimental>=0.3.0
+
+# Embeddings
+sentence-transformers>=3.0.0,<6.0.0
+transformers>=4.41.0,<5.0.0
+torch>=2.0.0
+einops>=0.7.0
+
+# Vector store
+chromadb>=0.5.0
+
+# Document parsing
+pdfplumber>=0.11.0
+pypdf>=4.0.0
+python-docx>=1.1.0
+
+# Document generation (for create_documents.py)
+reportlab>=4.0.0
+openpyxl>=3.1.0
+pandas>=2.0.0
+tabulate>=0.9.0
+
+# UI
+streamlit>=1.38.0
+
+# Evaluation
+ragas>=0.1.7,<0.2.0
+datasets>=2.14.0
+
+# Utilities
+python-dotenv>=1.0.0
+numpy>=1.24.0
