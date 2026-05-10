@@ -7,10 +7,6 @@ load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = "gemini-2.5-flash"
 
-# Ollama (local)
-OLLAMA_MODEL = "qwen2.5:7b"
-OLLAMA_BASE_URL = "http://localhost:11434"
-
 # Embeddings
 EMBEDDING_MODEL = "jinaai/jina-embeddings-v3"
 
@@ -31,7 +27,7 @@ MIN_CHUNK_TOKENS = 30
 # Retrieval
 RETRIEVAL_TOP_K = 10        # Stage 1: bi-encoder candidates
 RERANK_TOP_K = 3            # Stage 2: cross-encoder final chunks
-CONFIDENCE_THRESHOLD = 0.35  # Minimum similarity score to generate an answer
+CONFIDENCE_THRESHOLD = -1.0  # Cross-encoder logit threshold; out-of-scope queries score < -5
 
 # Agent
 MAX_CLARIFICATION_ROUNDS = 2

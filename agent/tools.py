@@ -5,9 +5,13 @@ LangGraph-compatible tools:
 
 from __future__ import annotations
 import os
+import time
 import pandas as pd
 
 import config
+from logger import get_logger
+
+log = get_logger(__name__)
 
 
 _csv_agent = None
@@ -16,17 +20,21 @@ _df: pd.DataFrame | None = None
 
 def _build_csv_agent():
     from langchain_experimental.agents import create_pandas_dataframe_agent
-    from langchain_ollama import ChatOllama
+    from langchain_google_genai import ChatGoogleGenerativeAI
 
     global _csv_agent, _df
 
-    llm = ChatOllama(
-        model=config.OLLAMA_MODEL,
-        base_url=config.OLLAMA_BASE_URL,
+    t0 = time.perf_counter()
+    log.info("Building CSV agent from '%s'...", config.EXCEL_FILE)
+
+    llm = ChatGoogleGenerativeAI(
+        model=config.GEMINI_MODEL,
+        google_api_key=config.GEMINI_API_KEY,
         temperature=0,
     )
 
     _df = pd.read_excel(config.EXCEL_FILE)
+    log.info("Loaded XLSX: %d rows x %d cols", len(_df), len(_df.columns))
 
     _csv_agent = create_pandas_dataframe_agent(
         llm=llm,
@@ -34,9 +42,10 @@ def _build_csv_agent():
         verbose=False,
         return_intermediate_steps=True,
         allow_dangerous_code=True,
-        agent_type="openai-tools",
+        agent_type="tool-calling",
     )
 
+    log.info("CSV agent ready in %.3fs", time.perf_counter() - t0)
     return _csv_agent
 
 
@@ -60,6 +69,8 @@ def run_structured_query(question: str) -> dict:
         }
     """
     agent = get_csv_agent()
+    t0 = time.perf_counter()
+    log.info("CSV agent | running query: %r", question[:80])
     try:
         result = agent.invoke({"input": question})
         output = result.get("output", "")
@@ -79,6 +90,8 @@ def run_structured_query(question: str) -> dict:
 
         code_used = "\n".join(filter(None, code_snippets)) or "pandas query (details not available)"
 
+        log.info("CSV agent | done in %.3fs | answer_len=%d | steps=%d",
+                 time.perf_counter() - t0, len(output), len(intermediate))
         return {
             "answer": output,
             "code_used": code_used,
@@ -86,6 +99,8 @@ def run_structured_query(question: str) -> dict:
             "error": None,
         }
     except Exception as exc:
+        log.warning("CSV agent | failed in %.3fs | error=%s",
+                    time.perf_counter() - t0, str(exc)[:120])
         return {
             "answer": "",
             "code_used": "",

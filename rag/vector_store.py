@@ -9,12 +9,16 @@ no re-embedding needed.
 
 from __future__ import annotations
 import os
+import time
 
 from langchain_chroma import Chroma
 
 import config
 from rag.embeddings import JinaEmbeddings
 from rag.document_loader import load_all_documents
+from logger import get_logger
+
+log = get_logger(__name__)
 
 
 _vector_store: Chroma | None = None
@@ -33,7 +37,10 @@ def get_vector_store() -> Chroma:
 
     already_built = _db_exists()
 
+    log.info("Loading embedding model '%s'...", config.EMBEDDING_MODEL)
+    t_emb = time.perf_counter()
     embeddings = JinaEmbeddings(config.EMBEDDING_MODEL)
+    log.info("Embedding model loaded in %.3fs", time.perf_counter() - t_emb)
 
     store = Chroma(
         collection_name=config.CHROMA_COLLECTION,
@@ -42,17 +49,20 @@ def get_vector_store() -> Chroma:
     )
 
     if already_built and store._collection.count() > 0:
-        print(f"Vector store found at '{config.CHROMA_PERSIST_DIR}' "
-              f"({store._collection.count()} chunks) — skipping ingestion.")
+        log.info("Vector store found at '%s' (%d chunks) — skipping ingestion.",
+                 config.CHROMA_PERSIST_DIR, store._collection.count())
     else:
-        print(f"Vector store not found — ingesting documents into '{config.CHROMA_PERSIST_DIR}' ...")
+        log.info("Vector store not found — ingesting documents into '%s'...",
+                 config.CHROMA_PERSIST_DIR)
+        t_ingest = time.perf_counter()
         documents = load_all_documents()
         batch_size = 50
         for i in range(0, len(documents), batch_size):
             batch = documents[i:i + batch_size]
             store.add_documents(batch)
-            print(f"  Indexed {min(i + batch_size, len(documents))}/{len(documents)} chunks")
-        print(f"Ingestion complete — {store._collection.count()} chunks stored.")
+            log.info("  Indexed %d/%d chunks...", min(i + batch_size, len(documents)), len(documents))
+        log.info("Ingestion complete in %.3fs — %d chunks stored.",
+                 time.perf_counter() - t_ingest, store._collection.count())
 
     _vector_store = store
     return store

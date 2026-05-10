@@ -39,10 +39,17 @@ def _load_graph():
     return get_graph()
 
 
+@st.cache_resource(show_spinner="Pre-warming reranker model...")
+def _load_reranker():
+    from rag.retriever import warm_reranker
+    warm_reranker()
+
+
 # Trigger all resource loads
 _load_vector_store()
 _load_csv_agent()
 _load_graph()
+_load_reranker()
 
 # ── Session state init ────────────────────────────────────────────────────────
 
@@ -75,27 +82,99 @@ def _render_meta(meta: dict):
         st.markdown(f"Query type: {type_icon} `{query_type}`")
 
     if citations and not abstained:
-        with st.expander(f"📎 Sources ({len(citations)})", expanded=False):
-            for i, cite in enumerate(citations, 1):
-                doc_type = cite.get("doc_type", "")
-                display = cite.get("display_name") or cite.get("source_file", "")
-                section = cite.get("section", "")
-                snippet = cite.get("snippet", "")
-                code = cite.get("code", "")
+        # Group citations by source file so multiple chunks from the same
+        # document appear as one card with labeled excerpts, not duplicates.
+        from collections import OrderedDict
+        grouped: OrderedDict = OrderedDict()
+        for cite in citations:
+            key = cite.get("source_file") or cite.get("display_name", "")
+            grouped.setdefault(key, []).append(cite)
 
+        unique_sources = len(grouped)
+        total_excerpts = len(citations)
+        label_suffix = f"{unique_sources} source{'s' if unique_sources != 1 else ''}"
+        if total_excerpts > unique_sources:
+            label_suffix += f", {total_excerpts} excerpts"
+
+        with st.expander(f"📎 Sources ({label_suffix})", expanded=False):
+            TYPE_LABELS = {
+                "sop":    "📄 SOP",
+                "policy": "📋 Policy",
+                "process":"⚙️ Process",
+                "email":  "✉️ Email",
+            }
+
+            for i, (_, cites) in enumerate(grouped.items(), 1):
+                first      = cites[0]
+                doc_type   = first.get("doc_type", "")
+                display    = first.get("display_name") or first.get("source_file", "")
+                email_from = first.get("email_from", "")
+                email_date = first.get("email_date", "")
+                code       = first.get("code", "")
+
+                # ── Spreadsheet ──────────────────────────────────────────────
                 if doc_type == "spreadsheet":
-                    st.markdown(f"**{i}. {display}** `spreadsheet`")
+                    st.markdown(f"**{i}. {display}**  `📊 Spreadsheet`  `score: {first['score']:.3f}`")
                     if code:
                         st.code(code, language="python")
-                    if snippet:
-                        st.markdown(f"> {snippet}")
+                    if first.get("snippet"):
+                        st.markdown(first["snippet"])
+                    st.divider()
+                    continue
+
+                # ── Document / Email ─────────────────────────────────────────
+                # Header
+                header = f"**{i}. {display}**"
+                st.markdown(header)
+
+                # Badge row
+                badges = []
+                if doc_type in TYPE_LABELS:
+                    badges.append(f"`{TYPE_LABELS[doc_type]}`")
+                if len(cites) > 1:
+                    scores_str = "  ·  ".join(f"{c['score']:.3f}" for c in cites)
+                    badges.append(f"`{len(cites)} excerpts`  `scores: {scores_str}`")
                 else:
-                    label = f"**{i}. {display}**"
+                    page_num   = first.get("page_number")
+                    total_pgs  = first.get("total_pages")
+                    section    = first.get("section", "")
                     if section:
-                        label += f" — *{section}*"
-                    st.markdown(label)
-                    if snippet:
-                        st.markdown(f"> {snippet[:250]}...")
+                        badges.append(f"*{section}*")
+                    if page_num is not None:
+                        pg = f"p. {page_num}" + (f" / {total_pgs}" if total_pgs else "")
+                        badges.append(f"`{pg}`")
+                    badges.append(f"`score: {first['score']:.3f}`")
+                if badges:
+                    st.markdown("  ".join(badges))
+
+                # Email sender / date (shown once, same for all chunks)
+                if email_from or email_date:
+                    parts = []
+                    if email_from:
+                        parts.append(f"From: **{email_from}**")
+                    if email_date:
+                        parts.append(f"Date: {email_date}")
+                    st.caption("  ·  ".join(parts))
+
+                # Excerpts
+                if len(cites) == 1:
+                    st.markdown(cites[0].get("snippet", ""))
+                else:
+                    for j, cite in enumerate(cites, 1):
+                        meta_parts = [f"Excerpt {j}"]
+                        sec = cite.get("section", "")
+                        pg  = cite.get("page_number")
+                        tpg = cite.get("total_pages")
+                        if sec:
+                            meta_parts.append(sec)
+                        if pg is not None:
+                            meta_parts.append(f"p. {pg}" + (f"/{tpg}" if tpg else ""))
+                        meta_parts.append(f"score: {cite['score']:.3f}")
+                        st.markdown(f"*{'  ·  '.join(meta_parts)}*")
+                        st.markdown(cite.get("snippet", ""))
+                        if j < len(cites):
+                            st.markdown("---")
+
                 st.divider()
 
 
@@ -103,7 +182,7 @@ def _render_meta(meta: dict):
 
 with st.sidebar:
     st.title("📦 NovaTrade Assistant")
-    st.caption("Powered by Gemini 2.0 Flash + LangGraph")
+    st.caption("Powered by Gemini 2.5 Flash + LangGraph")
     st.divider()
 
     st.subheader("Knowledge Base")
@@ -180,7 +259,7 @@ if question:
             from agent.graph import invoke as graph_invoke
             result = graph_invoke(question, thread_id=st.session_state.thread_id)
 
-        answer = result.get("answer", "I encountered an error generating a response.")
+        answer = result.get("answer") or "I encountered an error generating a response."
         meta = {
             "top_confidence_score": result.get("top_confidence_score", 0.0),
             "abstained":            result.get("abstained", False),

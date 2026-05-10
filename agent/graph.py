@@ -17,11 +17,15 @@ Flow:
 """
 
 from __future__ import annotations
+import time
 
 from langgraph.graph import END, StateGraph
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent.state import AgentState
+from logger import get_logger
+
+log = get_logger(__name__)
 from agent.nodes import (
     input_guard_node,
     refuse_injection_node,
@@ -140,26 +144,36 @@ def invoke(question: str, thread_id: str) -> AgentState:
     graph = get_graph()
     config_dict = {"configurable": {"thread_id": thread_id}}
 
+    log.info("━━━ NEW REQUEST | thread=%s | question=%r", thread_id[:8], question[:80])
+    t0 = time.perf_counter()
+
     result = graph.invoke(
         {
-            "messages":           [HumanMessage(content=question)],
-            "current_question":   question,
-            "original_question":  question,
-            "needs_clarification": False,
-            "clarification_rounds": 0,
+            "messages":              [HumanMessage(content=question)],
+            "current_question":      question,
+            "original_question":     question,
+            "needs_clarification":   False,
+            # clarification_rounds intentionally omitted — persists from MemorySaver
+            # checkpoint so the rewrite path fires correctly on follow-up turns.
+            # Nodes reset it to 0 once an answer or abstention is produced.
             "clarification_questions": [],
-            "query_type":         "document",
-            "retrieved_chunks":   [],
-            "reranked_chunks":    [],
-            "top_confidence_score": 0.0,
-            "structured_result":  None,
-            "structured_code":    None,
-            "answer":             "",
-            "citations":          [],
-            "abstained":          False,
-            "is_injection":       False,
-            "low_doc_confidence": False,
+            "query_type":            "document",
+            "retrieved_chunks":      [],
+            "reranked_chunks":       [],
+            "top_confidence_score":  0.0,
+            "structured_result":     None,
+            "structured_code":       None,
+            "answer":                "",
+            "citations":             [],
+            "abstained":             False,
+            "is_injection":          False,
+            "low_doc_confidence":    False,
         },
         config=config_dict,
     )
+    total = time.perf_counter() - t0
+    log.info("━━━ REQUEST DONE | thread=%s | total=%.3fs | query_type=%s | abstained=%s",
+             thread_id[:8], total,
+             result.get("query_type", "?"),
+             result.get("abstained", False))
     return result

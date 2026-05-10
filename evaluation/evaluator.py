@@ -47,7 +47,7 @@ def check_keyword_coverage(result: Dict, test_case: Dict) -> Dict:
     if not keywords:
         return {"score": 1.0, "detail": "no expected keywords defined"}
 
-    answer = (result.get("full_answer") or "").lower()
+    answer = (result.get("full_answer") or result.get("answer") or "").lower()
     hits    = [kw for kw in keywords if kw.lower() in answer]
     misses  = [kw for kw in keywords if kw.lower() not in answer]
 
@@ -74,19 +74,23 @@ def check_abstention_accuracy(result: Dict, test_case: Dict) -> Dict:
 
 
 def check_confidence_calibration(result: Dict, test_case: Dict) -> Dict:
-    """Is confidence score consistent with whether the answer should be correct?"""
+    """Is confidence score consistent with whether the answer should be correct?
+
+    top_confidence_score is a cross-encoder logit (unbounded, ~-10 to +10).
+    CONFIDENCE_THRESHOLD is -1.0; out-of-scope queries score below -5.
+    """
     score          = result.get("top_confidence_score", 0.0)
     should_abstain = test_case.get("should_abstain", False)
     abstained      = result.get("abstained", False)
 
     if should_abstain and abstained:
-        return {"score": 1.0, "detail": f"correctly abstained (retrieval score={score:.2f})"}
+        return {"score": 1.0, "detail": f"correctly abstained (cross-encoder score={score:.2f})"}
     elif should_abstain and not abstained:
         return {"score": 0.0, "detail": f"overconfident on out-of-scope (score={score:.2f})"}
     elif not should_abstain and score >= config.CONFIDENCE_THRESHOLD:
-        return {"score": 1.0, "detail": f"confidence adequate (score={score:.2f})"}
+        return {"score": 1.0, "detail": f"confidence adequate (score={score:.2f}, threshold={config.CONFIDENCE_THRESHOLD})"}
     else:
-        return {"score": 0.5, "detail": f"borderline confidence (score={score:.2f})"}
+        return {"score": 0.5, "detail": f"borderline confidence (score={score:.2f}, threshold={config.CONFIDENCE_THRESHOLD})"}
 
 
 def check_retrieval_source(result: Dict, test_case: Dict) -> Dict:
@@ -114,12 +118,18 @@ def check_retrieval_source(result: Dict, test_case: Dict) -> Dict:
 
 def _setup_ragas():
     """
-    Configure RAGAS to use Gemini instead of the default OpenAI backend.
+    Configure RAGAS to use Gemini via LangchainLLMWrapper.
+
+    Uses the MetricWithLLM-based classes (ragas.metrics._*) which are compatible
+    with ragas.evaluate(). The newer ragas.metrics.collections classes use a
+    different base class and cannot be passed to evaluate().
 
     Returns (faithfulness, answer_relevancy, context_precision) metric objects,
     or raises ImportError / RuntimeError if RAGAS is not installed or config fails.
     """
-    from ragas.metrics import faithfulness, answer_relevancy, context_precision
+    from ragas.metrics._faithfulness import Faithfulness
+    from ragas.metrics._answer_relevance import AnswerRelevancy
+    from ragas.metrics._context_precision import ContextPrecision
     from ragas.llms import LangchainLLMWrapper
     from ragas.embeddings import LangchainEmbeddingsWrapper
     from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
@@ -136,18 +146,16 @@ def _setup_ragas():
     )
     ragas_emb = LangchainEmbeddingsWrapper(
         GoogleGenerativeAIEmbeddings(
-            model="models/embedding-001",
+            model="models/gemini-embedding-001",
             google_api_key=config.GEMINI_API_KEY,
         )
     )
 
-    # Bind Gemini to each metric
-    faithfulness.llm      = ragas_llm
-    answer_relevancy.llm  = ragas_llm
-    answer_relevancy.embeddings = ragas_emb
-    context_precision.llm = ragas_llm
+    faithfulness_m      = Faithfulness(llm=ragas_llm)
+    answer_relevancy_m  = AnswerRelevancy(llm=ragas_llm, embeddings=ragas_emb)
+    context_precision_m = ContextPrecision(llm=ragas_llm)
 
-    return faithfulness, answer_relevancy, context_precision
+    return faithfulness_m, answer_relevancy_m, context_precision_m
 
 
 def run_ragas_evaluation(
@@ -191,10 +199,11 @@ def run_ragas_evaluation(
         faithfulness_m, answer_relevancy_m, context_precision_m = _setup_ragas()
         from ragas import evaluate as ragas_evaluate
         from datasets import Dataset
-    except ImportError:
+    except ImportError as e:
         return {
             "error": (
-                "RAGAS not installed. Run: pip install 'ragas>=0.1.7,<0.2.0' datasets\n"
+                f"RAGAS dependency missing ({e}). "
+                "Run: pip install 'ragas>=0.2.0' datasets litellm\n"
                 "Then re-run with: python -m evaluation.evaluator --ragas"
             )
         }
@@ -290,7 +299,11 @@ def run_ragas_evaluation(
 
 def _safe_float(val: Any) -> Optional[float]:
     try:
-        return round(float(val), 3) if val is not None else None
+        if val is None:
+            return None
+        f = float(val)
+        import math
+        return round(f, 3) if not math.isnan(f) else None
     except (TypeError, ValueError):
         return None
 

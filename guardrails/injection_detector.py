@@ -25,6 +25,10 @@ Known limitations:
 
 from __future__ import annotations
 import re
+import time
+from logger import get_logger
+
+log = get_logger(__name__)
 
 # ── Layer 1: Heuristic patterns ───────────────────────────────────────────────
 
@@ -85,14 +89,14 @@ def _semantic_check(text: str) -> bool:
     import json
     import re as _re
     try:
-        from langchain_ollama import ChatOllama
+        from langchain_google_genai import ChatGoogleGenerativeAI
         import config
 
-        llm = ChatOllama(
-            model=config.OLLAMA_MODEL,
-            base_url=config.OLLAMA_BASE_URL,
+        llm = ChatGoogleGenerativeAI(
+            model=config.GEMINI_MODEL,
+            google_api_key=config.GEMINI_API_KEY,
             temperature=0,
-            format="json",
+            response_mime_type="application/json",
         )
         response = llm.invoke(_SEMANTIC_PROMPT.format(input=text[:500])).content
         match = _re.search(r"\{.*\}", response, _re.DOTALL)
@@ -118,11 +122,20 @@ def is_prompt_injection(text: str, use_semantic_fallback: bool = True) -> bool:
         return False
 
     # Layer 1: fast heuristics
-    if _heuristic_check(text):
+    t1 = time.perf_counter()
+    heuristic_hit = _heuristic_check(text)
+    log.info("injection Layer 1 (heuristic): %.4fs | hit=%s", time.perf_counter() - t1, heuristic_hit)
+    if heuristic_hit:
         return True
 
     # Layer 2: semantic check for longer or complex inputs that escaped heuristics
-    if use_semantic_fallback and len(text.split()) > 8:
-        return _semantic_check(text)
+    word_count = len(text.split())
+    if use_semantic_fallback and word_count > 8:
+        log.info("injection Layer 2 (semantic LLM): word_count=%d — triggering Gemini check", word_count)
+        t2 = time.perf_counter()
+        result = _semantic_check(text)
+        log.info("injection Layer 2 (semantic LLM): %.3fs | hit=%s", time.perf_counter() - t2, result)
+        return result
 
+    log.info("injection | word_count=%d <= 8 — skipping semantic check", word_count)
     return False

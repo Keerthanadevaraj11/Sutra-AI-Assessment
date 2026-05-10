@@ -75,35 +75,39 @@ def load_pdf(file_path: str) -> List[Document]:
     filename = os.path.basename(file_path)
     display_name = filename.replace("_", " ").replace(".pdf", "").title()
     documents: List[Document] = []
+    chunk_idx = 0
 
     with pdfplumber.open(file_path) as pdf:
-        full_text_by_page: List[tuple[int, str]] = []
+        total_pages = len(pdf.pages)
         for page_num, page in enumerate(pdf.pages, start=1):
             text = page.extract_text()
-            if text:
-                full_text_by_page.append((page_num, text.strip()))
+            if not text or not text.strip():
+                continue
 
-    # Combine all pages then chunk (preserving first-seen page number per chunk)
-    full_text = "\n\n".join(t for _, t in full_text_by_page)
-    raw_chunks = _chunk_text(
-        full_text,
-        chunk_size=config.CHUNK_SIZE,
-        overlap=config.CHUNK_OVERLAP,
-        min_tokens=config.MIN_CHUNK_TOKENS,
-    )
+            raw_chunks = _chunk_text(
+                text.strip(),
+                chunk_size=config.CHUNK_SIZE,
+                overlap=config.CHUNK_OVERLAP,
+                min_tokens=config.MIN_CHUNK_TOKENS,
+            )
+            # Never drop a page that has content
+            if not raw_chunks:
+                raw_chunks = [text.strip()]
 
-    for idx, chunk in enumerate(raw_chunks):
-        documents.append(Document(
-            page_content=chunk,
-            metadata={
-                "chunk_id":       f"{filename}_chunk_{idx:03d}",
-                "source_file":    filename,
-                "doc_type":       "sop",
-                "doc_display_name": display_name,
-                "chunk_index":    idx,
-                "total_chunks":   len(raw_chunks),
-            }
-        ))
+            for chunk in raw_chunks:
+                documents.append(Document(
+                    page_content=chunk,
+                    metadata={
+                        "chunk_id":         f"{filename}_chunk_{chunk_idx:03d}",
+                        "source_file":      filename,
+                        "doc_type":         "sop",
+                        "doc_display_name": display_name,
+                        "page_number":      page_num,
+                        "total_pages":      total_pages,
+                        "chunk_index":      chunk_idx,
+                    }
+                ))
+                chunk_idx += 1
 
     return documents
 

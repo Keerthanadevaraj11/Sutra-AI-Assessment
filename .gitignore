@@ -4,6 +4,6 @@ __pycache__/
 *.pyc
 *.pyo
 .DS_Store
-documents/
 venv
 .claude
+claude.md
