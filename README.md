@@ -29,7 +29,7 @@ python test_scenarios.py
 
 ## Demo
 
-<!-- Upload the .mp4 to this README via GitHub's web editor (drag and drop) and paste the generated link above -->
+https://github.com/user-attachments/assets/096650cb-9bfe-48dc-ba2b-d608d119359b
 
 ---
 
